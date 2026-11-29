@@ -2,7 +2,7 @@
 
 Android APKs for the Muslim OS apps. This repo holds releases only, no source code.
 
-Download the latest build of any app from the Muslim OS website, or from the [Releases](https://github.com/muslim-os/releases/releases) page here.
+Download the latest build of any app from [muslimos.org](https://muslimos.org), or from the [Releases](https://github.com/muslim-os/releases/releases) page here.
 
 ## Format
 
