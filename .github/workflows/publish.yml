@@ -1,0 +1,61 @@
+# Turns private draft releases into public ones, created by github-actions[bot].
+#
+# scripts/publish-apk.sh (root muslim-os repo) uploads each APK as a DRAFT release tagged
+# <app>-v<version>. Drafts are visible only to maintainers. Every 10 minutes this workflow
+# re-creates each draft as a public release, so the public page never shows who uploaded it.
+# It runs on a schedule (not on the release event) so no person appears as the run's trigger.
+name: Publish drafts
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish draft releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          drafts=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft and (.tag_name | test("^[a-z0-9-]+-v[0-9]+(\\.[0-9]+)*$")))]')
+          count=$(jq length <<<"$drafts")
+          echo "Drafts to publish: $count"
+          [ "$count" -eq 0 ] && exit 0
+
+          jq -c '.[]' <<<"$drafts" | while read -r r; do
+            id=$(jq -r .id <<<"$r")
+            tag=$(jq -r .tag_name <<<"$r")
+            title=$(jq -r '.name // .tag_name' <<<"$r")
+            jq -r '.body // ""' <<<"$r" > notes.md
+            asset_id=$(jq -r '[.assets[] | select(.name | endswith(".apk"))][0].id // empty' <<<"$r")
+            asset_name=$(jq -r '[.assets[] | select(.name | endswith(".apk"))][0].name // empty' <<<"$r")
+            if [ -z "$asset_id" ]; then
+              echo "::warning::$tag has no .apk asset yet; skipping"
+              continue
+            fi
+            if gh api "repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then
+              echo "::warning::$tag is already public; deleting the duplicate draft"
+              gh api -X DELETE "repos/$REPO/releases/$id"
+              continue
+            fi
+
+            mkdir -p out
+            gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$asset_id" > "out/$asset_name"
+            echo "Downloaded $asset_name ($(stat -c %s "out/$asset_name") bytes)"
+
+            gh api -X DELETE "repos/$REPO/releases/$id"
+            gh release create "$tag" "out/$asset_name" --repo "$REPO" --target main \
+              --title "$title" --notes-file notes.md
+            echo "Published $tag"
+          done
